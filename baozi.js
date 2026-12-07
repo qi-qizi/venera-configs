@@ -5,7 +5,7 @@ class Baozi extends ComicSource {
   // 唯一标识符
   key = "baozi";
 
-  version = "1.1.6";
+  version = "1.1.7";
 
   minAppVersion = "1.0.0";
 
@@ -166,7 +166,9 @@ class Baozi extends ComicSource {
         let parts = document.querySelectorAll("div.index-recommend-items");
         let result = {};
         for (let part of parts) {
-          let title = part.querySelector("div.catalog-title").text.trim();
+          let titleNode = part.querySelector("h2.catalog-title") || part.querySelector(".catalog-title");
+          if (!titleNode) continue;
+          let title = titleNode.text.trim();
           let comics = part
             .querySelectorAll("div.comics-card")
             .map((e) => this.parseComic(e));
@@ -389,11 +391,14 @@ class Baozi extends ComicSource {
       let document = new HtmlDocument(res.body);
 
       let title = document.querySelector("h1.comics-detail__title").text.trim();
-      let cover = document.querySelector("div.l-content > div > div > amp-img")
-        .attributes["src"];
+      let coverNode =
+        document.querySelector("div.de-info__box amp-img") ||
+        document.querySelector("div.l-content > div > div > amp-img");
+      let cover = coverNode.attributes["src"];
       let author = document
-        .querySelector("h2.comics-detail__author")
-        .text.trim();
+        .querySelector("h2.comics-detail__author") ||
+        document.querySelector(".comics-detail__author");
+      author = author ? author.text.trim() : "";
       let tags = document
         .querySelectorAll("div.tag-list > span")
         .map((e) => e.text.trim());
@@ -487,20 +492,33 @@ class Baozi extends ComicSource {
     loadEp: async (comicId, epId) => {
       const images = [];
 
-      // App版链接
-      let currentPageUrl = `https://appcn.baozimh.com/baozimhapp/comic/chapter/${comicId}/0_${epId}.html`;
+      // 网页版链接（新版站点与 App 版同构，优先走当前选择的主域名）
+      const urls = [
+        `${this.baseUrl}/comic/chapter/${comicId}/0_${epId}.html`,
+        `https://appcn.baozimh.com/baozimhapp/comic/chapter/${comicId}/0_${epId}.html`,
+      ];
 
-      const res = await Network.get(currentPageUrl);
-      if (res.status !== 200) {
-        throw `Invalid status code: ${res.status}`;
+      let doc = null;
+      for (const currentPageUrl of urls) {
+        try {
+          const res = await Network.get(currentPageUrl);
+          if (res.status !== 200) continue;
+          doc = new HtmlDocument(res.body);
+          if (doc.querySelectorAll(".comic-contain__item").length > 0) break;
+          doc = null;
+        } catch (e) {
+          doc = null;
+        }
+      }
+      if (!doc) {
+        throw "Failed to load chapter images";
       }
 
-      const doc = new HtmlDocument(res.body);
-
-      // 解析当前页图片(App 版)
-      const imageNodes = doc.querySelectorAll(".comic-contain > .chapter-img");
+      // 解析当前页图片
+      const imageNodes = doc.querySelectorAll(".comic-contain__item");
       imageNodes.forEach((imgNode) => {
-        let imgUrl = imgNode.querySelector(".comic-contain__item")?.attributes?.["data-src"];
+        let imgUrl =
+          imgNode.attributes?.["data-src"] || imgNode.attributes?.["src"];
         if (imgUrl) {
           const match = imgUrl.match(/^(https?:\/\/)?([^/\s:]+)(:\d+)?(\/[a-z]comic\/.*)/);
           if (match) {
