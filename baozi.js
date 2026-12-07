@@ -5,7 +5,7 @@ class Baozi extends ComicSource {
   // 唯一标识符
   key = "baozi";
 
-  version = "1.1.7";
+  version = "1.1.8";
 
   minAppVersion = "1.0.0";
 
@@ -33,7 +33,7 @@ class Baozi extends ComicSource {
         { value: "twmanga.com" },
         { value: "dinnerku.com" },
       ],
-      default: "bzmgcn.com",
+      default: "twmanga.com",
     },
     cdn_domains: {
       title: "图片资源站域名",
@@ -46,7 +46,9 @@ class Baozi extends ComicSource {
         { value: "s1.baozicdn.com" },
         { value: "", text: "默认" },
       ],
-      default: "",
+      // bzcdn.net 上大部分章节的第 2 页缺少 /w640 尺寸，会 404，
+      // 而 s1.baozicdn.com 有完整的一套，所以默认走它。
+      default: "s1.baozicdn.com",
     },
     image_quality: {
       title: "图片质量",
@@ -490,44 +492,62 @@ class Baozi extends ComicSource {
       });
     },
     loadEp: async (comicId, epId) => {
-      const images = [];
+      const host = this.loadSetting("domains") || this.settings.domains.default;
 
-      // 网页版链接（新版站点与 App 版同构，优先走当前选择的主域名）
-      const urls = [
+      // 简体站会把最新章节锁成 App 专享：章节页只返回 1 张占位图
+      //（或 0 张），同一章节在繁体站上是完整的，所以按顺序回退。
+      const candidates = [
         `${this.baseUrl}/comic/chapter/${comicId}/0_${epId}.html`,
+        `https://tw.${host}/comic/chapter/${comicId}/0_${epId}.html`,
+        `https://tw.twmanga.com/comic/chapter/${comicId}/0_${epId}.html`,
+        `https://tw.dinnerku.com/comic/chapter/${comicId}/0_${epId}.html`,
         `https://appcn.baozimh.com/baozimhapp/comic/chapter/${comicId}/0_${epId}.html`,
       ];
 
-      let doc = null;
-      for (const currentPageUrl of urls) {
+      // 记住上次成功的入口，后续章节先走它，避免每话都试一遍
+      if (this._epHost) {
+        const i = candidates.indexOf(this._epHost);
+        if (i > 0) {
+          candidates.splice(i, 1);
+          candidates.unshift(this._epHost);
+        }
+      }
+
+      let images = [];
+      const tried = new Set();
+      for (const currentPageUrl of candidates) {
+        if (tried.has(currentPageUrl)) continue;
+        tried.add(currentPageUrl);
+        let doc;
         try {
           const res = await Network.get(currentPageUrl);
           if (res.status !== 200) continue;
           doc = new HtmlDocument(res.body);
-          if (doc.querySelectorAll(".comic-contain__item").length > 0) break;
-          doc = null;
         } catch (e) {
-          doc = null;
+          continue;
         }
-      }
-      if (!doc) {
-        throw "Failed to load chapter images";
-      }
-
-      // 解析当前页图片
-      const imageNodes = doc.querySelectorAll(".comic-contain__item");
-      imageNodes.forEach((imgNode) => {
-        let imgUrl =
-          imgNode.attributes?.["data-src"] || imgNode.attributes?.["src"];
-        if (imgUrl) {
+        const found = [];
+        doc.querySelectorAll(".comic-contain__item").forEach((imgNode) => {
+          let imgUrl =
+            imgNode.attributes?.["data-src"] || imgNode.attributes?.["src"];
+          if (!imgUrl) return;
           const match = imgUrl.match(/^(https?:\/\/)?([^/\s:]+)(:\d+)?(\/[a-z]comic\/.*)/);
           if (match) {
             const domain = this.loadSetting("cdn_domains") === "" ? match[2] : this.loadSetting("cdn_domains");
             imgUrl = `${match[1]}${domain}${this.loadSetting("image_quality")}${match[4]}`;
           }
-          images.push(imgUrl);
+          found.push(imgUrl);
+        });
+        // 锁定页面只有 1 张图，取图最多的那个入口
+        if (found.length > images.length) {
+          images = found;
+          this._epHost = currentPageUrl;
         }
-      });
+        if (images.length > 1) break;
+      }
+      if (images.length === 0) {
+        throw "Failed to load chapter images";
+      }
       return { images: images };
     },
   };
