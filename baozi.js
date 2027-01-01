@@ -5,7 +5,7 @@ class Baozi extends ComicSource {
   // 唯一标识符
   key = "baozi";
 
-  version = "1.1.8";
+  version = "1.1.9";
 
   minAppVersion = "1.0.0";
 
@@ -13,27 +13,14 @@ class Baozi extends ComicSource {
   url = "https://cdn.jsdelivr.net/gh/qi-qizi/venera-configs@main/baozi.js";
 
   settings = {
-    language: {
-      title: "简繁切换",
-      type: "select",
-      options: [
-        { value: "cn", text: "简体" },
-        { value: "tw", text: "繁體" },
-      ],
-      default: "cn",
-    },
     domains: {
       title: "主域名",
       type: "select",
       options: [
         { value: "bzmgcn.com" },
         { value: "baozimhcn.com" },
-        { value: "webmota.com" },
-        { value: "kukuc.co" },
-        { value: "twmanga.com" },
-        { value: "dinnerku.com" },
       ],
-      default: "twmanga.com",
+      default: "bzmgcn.com",
     },
     cdn_domains: {
       title: "图片资源站域名",
@@ -67,13 +54,19 @@ class Baozi extends ComicSource {
     },
   };
 
-  // 动态生成完整域名
+  // 简体入口会被人机校验或 522 拦截，统一走可用的繁体入口
   get lang() {
-    return this.loadSetting("language") || this.settings.language.default;
+    return "tw";
+  }
+  get host() {
+    let host = this.loadSetting("domains") || this.settings.domains.default;
+    // 兼容旧版本保存的已失效域名
+    return this.settings.domains.options.some((e) => e.value === host)
+      ? host
+      : this.settings.domains.default;
   }
   get baseUrl() {
-    let domain = this.loadSetting("domains") || this.settings.domains.default;
-    return `https://${this.lang}.${domain}`;
+    return `https://${this.lang}.${this.host}`;
   }
 
   /// 账号
@@ -103,7 +96,7 @@ class Baozi extends ComicSource {
         new Cookie({
           name: "TSID",
           value: token,
-          domain: this.loadSetting("domains") || this.settings.domains.default,
+          domain: this.host,
         }),
       ]);
       return "ok";
@@ -111,9 +104,7 @@ class Baozi extends ComicSource {
 
     // 退出登录时将会调用此函数
     logout: function () {
-      Network.deleteCookies(
-        this.loadSetting("domains") || this.settings.domains.default
-      );
+      Network.deleteCookies(this.host);
     },
 
     get registerWebsite() {
@@ -492,15 +483,15 @@ class Baozi extends ComicSource {
       });
     },
     loadEp: async (comicId, epId) => {
-      const host = this.loadSetting("domains") || this.settings.domains.default;
+      const host = this.host;
+      const alternateHost =
+        host === "bzmgcn.com" ? "baozimhcn.com" : "bzmgcn.com";
 
       // 简体站会把最新章节锁成 App 专享：章节页只返回 1 张占位图
       //（或 0 张），同一章节在繁体站上是完整的，所以按顺序回退。
       const candidates = [
         `${this.baseUrl}/comic/chapter/${comicId}/0_${epId}.html`,
-        `https://tw.${host}/comic/chapter/${comicId}/0_${epId}.html`,
-        `https://tw.twmanga.com/comic/chapter/${comicId}/0_${epId}.html`,
-        `https://tw.dinnerku.com/comic/chapter/${comicId}/0_${epId}.html`,
+        `https://tw.${alternateHost}/comic/chapter/${comicId}/0_${epId}.html`,
         `https://appcn.baozimh.com/baozimhapp/comic/chapter/${comicId}/0_${epId}.html`,
       ];
 

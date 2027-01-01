@@ -6,3 +6,6 @@ test/
 .env
 .env.*
 *.zip
+
+# Local runtime logs
+venera-log/

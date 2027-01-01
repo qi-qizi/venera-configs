@@ -4,11 +4,11 @@ class CopyManga extends ComicSource {
 
     key = "copy_manga"
 
-    version = "1.4.3"
+    version = "1.4.4"
 
     minAppVersion = "1.6.0"
 
-    url = "https://cdn.jsdelivr.net/gh/venera-app/venera-configs@main/copy_manga.js"
+    url = "https://cdn.jsdelivr.net/gh/qi-qizi/venera-configs@main/copy_manga.js"
 
     async getReqID() {
         if (this.copyRegion === "0") {
@@ -77,7 +77,27 @@ class CopyManga extends ComicSource {
 
     static defaultImageQuality = "1500"
 
-    static defaultApiUrl = 'api.copy2000.online'
+    static defaultApiUrl = 'api.copy202601.com'
+
+    // 这些历史 API 地址已出现 TLS 握手失败或长期不可用
+    static retiredApiHosts = [
+        'api.copy2000.online',
+        'api.copy-manga.com',
+        'api.copy20.com',
+        'api.copy2000.site',
+        'api.copy8000.com',
+        'api.copy9000.com',
+        'api.copy10k.com',
+        'api.copymanga.tv',
+    ]
+
+    // network2 可能需要从不同入口探测，按顺序回退
+    static bootstrapApiHosts = [
+        'api.copy202601.com',
+        'api.copy3000.com',
+        'api.mangacopy.com',
+        'api.copy-manga.com',
+    ]
 
     static searchApi = "/api/kb/web/searchb/comics"
 
@@ -184,7 +204,11 @@ class CopyManga extends ComicSource {
     }
 
     get apiUrl() {
-        return `https://${this.loadSetting('base_url')}`
+        let base = this.loadSetting('base_url') || ''
+        if (!base || CopyManga.retiredApiHosts.includes(base)) {
+            base = this._autoApi || CopyManga.defaultApiUrl
+        }
+        return `https://${base}`
     }
 
     get copyRegion() {
@@ -1128,16 +1152,24 @@ class CopyManga extends ComicSource {
     }
 
     async refreshAppApi() {
-        const url = "https://api.copy-manga.com/api/v3/system/network2?platform=3"
-        let res;
-        try {
-            res = await fetch(url, { headers: this.headers });
-        } finally {
-            this.afterRequest();
-        }
-        if (res.status === 200) {
-            let data = await res.json();
-            this.settings.base_url = data.results.api[0][0];
+        for (const host of CopyManga.bootstrapApiHosts) {
+            try {
+                const res = await fetch(
+                    `https://${host}/api/v3/system/network2?platform=3`,
+                    { headers: this.headers }
+                )
+                if (res.status !== 200) continue
+                const data = await res.json()
+                const api = data?.results?.api?.[0]?.[0]
+                if (api) {
+                    this._autoApi = api
+                    return
+                }
+            } catch (e) {
+                // 当前入口不可用时继续尝试下一个
+            } finally {
+                this.afterRequest()
+            }
         }
     }
 }
