@@ -1,0 +1,8 @@
+.idea
+.vscode
+test/
+
+# Local secrets and downloaded archives
+.env
+.env.*
+*.zip
