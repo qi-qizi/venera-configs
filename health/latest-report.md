@@ -1,6 +1,6 @@
 # 漫画源自动体检
 
-检查时间：2027-01-02T10:25:34.651Z
+检查时间：2027-01-02T10:27:36.480Z
 
 受检源：3 个 · 正常：3 · 疑似：0 · 连续失败：0
 
@@ -14,4 +14,4 @@
 
 本报告由 GitHub Actions 自动生成，只做匿名公共检查，不包含账号、Cookie 或 Token。
 
-[查看工作流运行记录](https://github.com/qi-qizi/venera-configs/actions/runs/53284289365)
+[查看工作流运行记录](https://github.com/qi-qizi/venera-configs/actions/runs/53284513001)

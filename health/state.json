@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2027-01-02T10:25:34.651Z",
+  "updatedAt": "2027-01-02T10:27:36.480Z",
   "sources": {
     "baozi": {
       "name": "包子漫画",
@@ -9,8 +9,8 @@
       "version": "1.1.9",
       "stage": null,
       "error": null,
-      "lastCheckedAt": "2027-01-02T10:25:34.651Z",
-      "lastSuccessAt": "2027-01-02T10:25:34.651Z",
+      "lastCheckedAt": "2027-01-02T10:27:36.480Z",
+      "lastSuccessAt": "2027-01-02T10:27:36.480Z",
       "lastFailureAt": null,
       "firstFailureAt": null,
       "history": [
@@ -22,6 +22,12 @@
         },
         {
           "at": "2027-01-02T10:25:34.651Z",
+          "ok": true,
+          "stage": null,
+          "error": null
+        },
+        {
+          "at": "2027-01-02T10:27:36.480Z",
           "ok": true,
           "stage": null,
           "error": null
@@ -35,8 +41,8 @@
       "version": "1.4.4",
       "stage": null,
       "error": null,
-      "lastCheckedAt": "2027-01-02T10:25:34.651Z",
-      "lastSuccessAt": "2027-01-02T10:25:34.651Z",
+      "lastCheckedAt": "2027-01-02T10:27:36.480Z",
+      "lastSuccessAt": "2027-01-02T10:27:36.480Z",
       "lastFailureAt": null,
       "firstFailureAt": null,
       "history": [
@@ -48,6 +54,12 @@
         },
         {
           "at": "2027-01-02T10:25:34.651Z",
+          "ok": true,
+          "stage": null,
+          "error": null
+        },
+        {
+          "at": "2027-01-02T10:27:36.480Z",
           "ok": true,
           "stage": null,
           "error": null
@@ -61,8 +73,8 @@
       "version": "1.4.2",
       "stage": null,
       "error": null,
-      "lastCheckedAt": "2027-01-02T10:25:34.651Z",
-      "lastSuccessAt": "2027-01-02T10:25:34.651Z",
+      "lastCheckedAt": "2027-01-02T10:27:36.480Z",
+      "lastSuccessAt": "2027-01-02T10:27:36.480Z",
       "lastFailureAt": null,
       "firstFailureAt": null,
       "history": [
@@ -74,6 +86,12 @@
         },
         {
           "at": "2027-01-02T10:25:34.651Z",
+          "ok": true,
+          "stage": null,
+          "error": null
+        },
+        {
+          "at": "2027-01-02T10:27:36.480Z",
           "ok": true,
           "stage": null,
           "error": null
