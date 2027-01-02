@@ -1,0 +1,236 @@
+name: Source Auto Repair
+
+on:
+  workflow_run:
+    workflows: ["Source Health Check"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      source_key:
+        description: "可选：手动选择要诊断/修复的源 key（例如 baozi）；留空则使用最近体检的失败源"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: source-auto-repair
+  cancel-in-progress: false
+
+jobs:
+  select:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    outputs:
+      source_key: ${{ steps.select.outputs.source_key }}
+      source_name: ${{ steps.select.outputs.source_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Load health state
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/health"
+          if git ls-remote --exit-code --heads origin health-status >/dev/null 2>&1; then
+            git fetch --depth=1 origin health-status:refs/remotes/origin/health-status
+            git show refs/remotes/origin/health-status:health/state.json > "$RUNNER_TEMP/health/state.json"
+          else
+            echo '{"sources":{}}' > "$RUNNER_TEMP/health/state.json"
+          fi
+
+      - name: List open repair pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh pr list --repo "$GITHUB_REPOSITORY" --state open --limit 100 --json headRefName \
+            > "$RUNNER_TEMP/open-prs.json"
+
+      - name: Select source
+        id: select
+        env:
+          HEALTH_STATE_FILE: ${{ runner.temp }}/health/state.json
+          HEALTH_PROBES_FILE: scripts/healthcheck/probes.json
+          OPEN_PRS_FILE: ${{ runner.temp }}/open-prs.json
+          INPUT_SOURCE_KEY: ${{ inputs.source_key }}
+        run: node scripts/repair/select.js
+
+  repair:
+    needs: select
+    if: needs.select.outputs.source_key != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Self-test repair helpers
+        run: node scripts/repair/run.test.js
+
+      - name: Set up Dart
+        uses: dart-lang/setup-dart@v1
+        with:
+          sdk: 3.14.5
+
+      - name: Build venera_cli
+        shell: bash
+        run: |
+          set -euo pipefail
+          CLI_SHA="f1fab426874311a0b355473082c16582e6861a25"
+          curl -fsSL --retry 3 --retry-delay 2 \
+            "https://github.com/venera-app/venera_cli/archive/${CLI_SHA}.tar.gz" \
+            -o /tmp/venera_cli.tar.gz
+          tar -xzf /tmp/venera_cli.tar.gz -C /tmp
+          mv "/tmp/venera_cli-${CLI_SHA}" /tmp/venera_cli
+          cd /tmp/venera_cli
+          dart pub get
+          dart build cli --target bin/venera.dart --output /tmp/venera
+          test -x /tmp/venera/bundle/bin/venera
+          /tmp/venera/bundle/bin/venera -v
+
+      - name: Load health state
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/health"
+          if git ls-remote --exit-code --heads origin health-status >/dev/null 2>&1; then
+            git fetch --depth=1 origin health-status:refs/remotes/origin/health-status
+            git show refs/remotes/origin/health-status:health/state.json > "$RUNNER_TEMP/health/state.json"
+          else
+            echo '{"sources":{}}' > "$RUNNER_TEMP/health/state.json"
+          fi
+
+      - name: Create repair branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          BRANCH="auto-repair/${{ needs.select.outputs.source_key }}-${GITHUB_RUN_ID}"
+          git switch -c "$BRANCH"
+          echo "REPAIR_BRANCH=$BRANCH" >> "$GITHUB_ENV"
+
+      - name: Run DeepSeek repair agent
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          DEEPSEEK_MODEL: ${{ vars.DEEPSEEK_MODEL || 'deepseek-flash' }}
+          DEEPSEEK_API_BASE: ${{ vars.DEEPSEEK_API_BASE || 'https://api.deepseek.com' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/repair-output"
+          node scripts/repair/run.js \
+            --source-key "${{ needs.select.outputs.source_key }}" \
+            --state "$RUNNER_TEMP/health/state.json" \
+            --probes scripts/healthcheck/probes.json \
+            --cli /tmp/venera/bundle/bin/venera \
+            --out-dir "$RUNNER_TEMP/repair-output"
+
+      - name: Read repair result
+        id: result
+        shell: bash
+        run: |
+          set -euo pipefail
+          RESULT="$RUNNER_TEMP/repair-output/result.json"
+          if [ ! -f "$RESULT" ]; then
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "success=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "exists=true" >> "$GITHUB_OUTPUT"
+          SUCCESS="$(node -e 'const fs=require("fs"); const r=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); process.stdout.write(String(Boolean(r.success)));' "$RESULT")"
+          echo "success=$SUCCESS" >> "$GITHUB_OUTPUT"
+          echo "success=$SUCCESS"
+
+      - name: Commit and open draft pull request
+        if: steps.result.outputs.success == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "The agent reported success but there are no file changes." >&2
+            exit 1
+          fi
+          git add -u
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -m "fix: automated repair for ${{ needs.select.outputs.source_key }}"
+          AUTH="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git -c "http.https://github.com/.extraHeader=Authorization: Basic ${AUTH}" \
+            push origin "HEAD:${REPAIR_BRANCH}"
+          gh label create auto-repair \
+            --repo "$GITHUB_REPOSITORY" \
+            --color FBCA04 \
+            --description "Automated repair pull requests" \
+            --force >/dev/null
+          PR_URL="$(gh pr create \
+            --repo "$GITHUB_REPOSITORY" \
+            --draft \
+            --base main \
+            --head "$REPAIR_BRANCH" \
+            --title "[自动修复] ${{ needs.select.outputs.source_name }} (${{ needs.select.outputs.source_key }})" \
+            --body-file "$RUNNER_TEMP/repair-output/pr-body.md" \
+            --label auto-repair)"
+          echo "PR_URL=$PR_URL" >> "$GITHUB_ENV"
+          echo "Created draft pull request: $PR_URL"
+
+      - name: Comment repair result on health issue
+        if: always() && steps.result.outputs.exists == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ISSUE_NUMBER="$(gh issue list \
+            --repo "$GITHUB_REPOSITORY" \
+            --state open \
+            --label source-health \
+            --limit 1 \
+            --json number \
+            --jq '.[0].number // empty')"
+          if [ -z "$ISSUE_NUMBER" ]; then
+            echo "No open source-health issue; skipping comment."
+            exit 0
+          fi
+          COMMENT="$RUNNER_TEMP/repair-output/issue-comment.md"
+          {
+            echo "@${GITHUB_REPOSITORY_OWNER} 自动修复任务已完成（源：${{ needs.select.outputs.source_key }}）。"
+            echo
+            if [ -n "${PR_URL:-}" ]; then
+              echo "Draft PR：${PR_URL}"
+              echo
+            fi
+            cat "$RUNNER_TEMP/repair-output/summary.md"
+          } > "$COMMENT"
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$COMMENT"
+
+      - name: Upload repair result
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: source-auto-repair-${{ needs.select.outputs.source_key }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/repair-output/
+          retention-days: 30
+          if-no-files-found: ignore

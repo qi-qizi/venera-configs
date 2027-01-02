@@ -12,3 +12,6 @@ venera-log/
 
 # Local health check output
 health-output/
+
+# Local repair output
+repair-output/
