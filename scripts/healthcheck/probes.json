@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "sources": [
+    {
+      "key": "baozi",
+      "name": "包子漫画",
+      "file": "baozi.js",
+      "depth": "pages",
+      "search": "大奉打更人",
+      "comicId": "dafengdagengren-chuyingshe"
+    },
+    {
+      "key": "copy_manga",
+      "name": "拷贝漫画",
+      "file": "copy_manga.js",
+      "depth": "search",
+      "search": "葬送的芙莉莲"
+    },
+    {
+      "key": "copy_manga_multi_accounts",
+      "name": "拷贝漫画(多账号)",
+      "file": "copy_manga_multi_accounts.js",
+      "depth": "search",
+      "search": "葬送的芙莉莲"
+    }
+  ]
+}

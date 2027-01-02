@@ -1,0 +1,159 @@
+name: Source Health Check
+
+on:
+  schedule:
+    # 00:17 UTC = 08:17 Asia/Shanghai
+    - cron: '17 0 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: source-health
+  cancel-in-progress: false
+
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      HEALTH_OUT: ${{ github.workspace }}/health-output
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Load previous health state
+        id: state
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HEALTH_OUT"
+          if git ls-remote --exit-code --heads origin health-status >/dev/null 2>&1; then
+            git fetch --depth=1 origin health-status:refs/remotes/origin/health-status
+            git show refs/remotes/origin/health-status:health/state.json > "$HEALTH_OUT/state.json"
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Self-test health checker
+        run: node scripts/healthcheck/run.test.js
+
+      - name: Set up Dart
+        uses: dart-lang/setup-dart@v1
+        with:
+          sdk: 3.14.5
+
+      - name: Build venera_cli
+        shell: bash
+        run: |
+          set -euo pipefail
+          CLI_SHA="f1fab426874311a0b355473082c16582e6861a25"
+          curl -fsSL --retry 3 --retry-delay 2 \
+            "https://github.com/venera-app/venera_cli/archive/${CLI_SHA}.tar.gz" \
+            -o /tmp/venera_cli.tar.gz
+          tar -xzf /tmp/venera_cli.tar.gz -C /tmp
+          mv "/tmp/venera_cli-${CLI_SHA}" /tmp/venera_cli
+          cd /tmp/venera_cli
+          dart pub get
+          dart build cli --target bin/venera.dart --output /tmp/venera
+          test -x /tmp/venera/bundle/bin/venera
+          /tmp/venera/bundle/bin/venera -v
+
+      - name: Run source health check
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/healthcheck/run.js \
+            --cli /tmp/venera/bundle/bin/venera \
+            --probes scripts/healthcheck/probes.json \
+            --state "$HEALTH_OUT/state.json" \
+            --out-dir "$HEALTH_OUT"
+          cat "$HEALTH_OUT/report.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish health status branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORKTREE="$(mktemp -d)"
+          if [ "${{ steps.state.outputs.exists }}" = "true" ]; then
+            git fetch --depth=1 origin health-status:refs/remotes/origin/health-status
+            git worktree add --detach "$WORKTREE" refs/remotes/origin/health-status
+          else
+            git worktree add -b health-status "$WORKTREE" HEAD
+          fi
+          mkdir -p "$WORKTREE/health"
+          cp "$HEALTH_OUT/state.json" "$WORKTREE/health/state.json"
+          cp "$HEALTH_OUT/report.md" "$WORKTREE/health/latest-report.md"
+          git -C "$WORKTREE" add health/state.json health/latest-report.md
+          if ! git -C "$WORKTREE" diff --cached --quiet; then
+            git -C "$WORKTREE" \
+              -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -m "chore: update source health status"
+            git -C "$WORKTREE" push origin HEAD:refs/heads/health-status
+          else
+            echo "No health state changes to publish."
+          fi
+
+      - name: Update source health issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh label create source-health \
+            --repo "$GITHUB_REPOSITORY" \
+            --color 1D76DB \
+            --description "Automated source health alerts" \
+            --force >/dev/null
+
+          ISSUE_NEEDED="$(node -e 'const fs=require("fs"); const report=JSON.parse(fs.readFileSync(process.env.HEALTH_OUT + "/report.json", "utf8")); process.stdout.write(String(report.issueNeeded));')"
+          mapfile -t OPEN_ISSUES < <(
+            gh issue list --repo "$GITHUB_REPOSITORY" --state open --label source-health --limit 100 --json number --jq '.[].number'
+          )
+
+          if [ "$ISSUE_NEEDED" = "true" ]; then
+            SIGNATURE="$(cat "$HEALTH_OUT/issue-signature.txt")"
+            if [ "${#OPEN_ISSUES[@]}" -eq 0 ]; then
+              gh issue create \
+                --repo "$GITHUB_REPOSITORY" \
+                --title "[自动体检] 有漫画源连续失败" \
+                --label source-health \
+                --body-file "$HEALTH_OUT/issue-body.md"
+            else
+              ISSUE_NUMBER="${OPEN_ISSUES[0]}"
+              EXISTING_BODY="$(mktemp)"
+              gh issue view "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --json body --jq '.body' > "$EXISTING_BODY"
+              if grep -Fq "<!-- health-signature: ${SIGNATURE} -->" "$EXISTING_BODY"; then
+                echo "Issue #${ISSUE_NUMBER} already reflects the current failures."
+              else
+                gh issue edit "$ISSUE_NUMBER" \
+                  --repo "$GITHUB_REPOSITORY" \
+                  --body-file "$HEALTH_OUT/issue-body.md"
+              fi
+            fi
+          else
+            for ISSUE_NUMBER in "${OPEN_ISSUES[@]}"; do
+              gh issue close "$ISSUE_NUMBER" \
+                --repo "$GITHUB_REPOSITORY" \
+                --comment "自动体检已无连续失败的受检源，关闭此告警。"
+            done
+          fi
+
+      - name: Upload health report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: source-health-report
+          path: ${{ github.workspace }}/health-output/
+          retention-days: 30
+          if-no-files-found: ignore

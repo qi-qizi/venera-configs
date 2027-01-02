@@ -9,3 +9,6 @@ test/
 
 # Local runtime logs
 venera-log/
+
+# Local health check output
+health-output/
